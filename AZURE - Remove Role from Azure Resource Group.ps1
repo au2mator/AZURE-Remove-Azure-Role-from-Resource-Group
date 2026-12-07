@@ -7,6 +7,7 @@
 # v 1.0 Initial Release
 # v 2.0 Migrated to Code Template V 2.0 (au2mator Hook, a2m_ variables, KeyVault/Stored/Other authentication,
 #       multi language mails via Graph API or SMTP, log levels)
+# v 2.1 Bugfixes: Teams $select escaped, role assignments removed one by one, delete response kept out of the return, typo
 #
 # Init Release: 05.07.2022
 # Last Update: 07.12.2026
@@ -1115,7 +1116,8 @@ Function Send-TeamsCard ($ServiceName, $Recipient, $RequestID, $RequestStatus, $
     if ($ToChannel) {
         Write-au2matorLog -Type INFO -Text "Send Card to Channel"
         #Get ID for the Team
-        $URLgetteamid = "https://graph.microsoft.com/v1.0/groups?$select=id,resourceProvisioningOptions,displayName"
+        # Fix v2.1: $select was expanded as an (empty) variable inside the double quoted URL, escaped it
+        $URLgetteamid = "https://graph.microsoft.com/v1.0/groups?`$select=id,resourceProvisioningOptions,displayName"
         $TeamID = ((Invoke-RestMethod -Method GET -Uri $URLgetteamid  -Headers $headers).value | Where-Object -property displayName -value $TeamName -eq).id
 
 
@@ -1292,12 +1294,14 @@ try {
 
                 Write-au2matorLog -Type INFO -Text "Go through each assignment"
 
-                foreach ($Assignment in $Assignments) {
+                # Fix v2.1: loop over the single assignments (.value); before, the loop ran once over the whole response and built one URL from all assignment IDs when the user had more than one assignment
+                foreach ($Assignment in $Assignments.value) {
                     #Check each Assignment if it fits, than delete
-                    if ($Assignment.value.properties.roleDefinitionId -eq $($roles.value.id)) {
+                    if ($Assignment.properties.roleDefinitionId -eq $($roles.value.id)) {
                         Write-au2matorLog -Type INFO -Text "Assignment found and remove"
-                        $URL = "https://management.azure.com$($Assignment.value.id)?api-version=$apiversionRole"
-                        Invoke-RestMethod -Method DELETE -URI $URL -headers $headers 
+                        $URL = "https://management.azure.com$($Assignment.id)?api-version=$apiversionRole"
+                        # Fix v2.1: the deleted assignment object was written to the output stream and became part of the au2mator return
+                        $null = Invoke-RestMethod -Method DELETE -URI $URL -headers $headers
                     }
                 }
 
@@ -1309,11 +1313,12 @@ try {
             catch {
                 
 
-                Write-au2matorLog -Type ERROR -Text "Error to reomve Role from Resource Group for User"
+                # Fix v2.1: typo
+                Write-au2matorLog -Type ERROR -Text "Error to remove Role from Resource Group for User"
                 Write-au2matorLog -Type ERROR -Text $Error
             
                 $a2m_au2matorReturn = Get-EndUserText -Language $TargetUser_Language -Key "ErrorRemoveRole" -Type au2matorReturn -Placeholders @{ Role = $c_Role; ResourceGroup = $c_ResourceGroup; Error = $_.Exception.Message }
-                $TeamsReturn = "Error to reomve Role from Resource Group for User" #No Special Characters allowed
+                $TeamsReturn = "Error to remove Role from Resource Group for User" #No Special Characters allowed
                 $a2m_AdditionalHTML = Get-EndUserText -Language $TargetUser_Language -Key "ErrorRemoveRole" -Type AdditionalHTML -Placeholders @{ Role = $c_Role; ResourceGroup = $c_ResourceGroup; Error = $_.Exception.Message }
                 $a2m_Status = "ERROR"
 
